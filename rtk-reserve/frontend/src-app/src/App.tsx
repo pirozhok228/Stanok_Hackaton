@@ -38,7 +38,8 @@ const DEFAULT_REDISTRIBUTION_TEXT =
 
 /* ---------- утилиты ---------- */
 
-const formatItems = (items: MaterialQty[]) => items.map((i) => `${i.code} × ${i.qty}`).join(', ');
+const formatItems = (items: MaterialQty[]) =>
+  (Array.isArray(items) ? items : []).map((i) => `${i.code} × ${i.qty}`).join(', ');
 
 const plural = (n: number, one: string, few: string, many: string): string => {
   const mod10 = n % 10;
@@ -166,22 +167,27 @@ const RequestsTable = ({ requests, busy, onCancel }: RequestsTableProps) => {
   const [query, setQuery] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
 
+  const safeRequests = Array.isArray(requests) ? requests : [];
+
   const counts = useMemo(
     () => ({
-      all: requests.length,
-      reserved: requests.filter((r) => r.status === 'reserved').length,
-      waiting: requests.filter((r) => r.status === 'waiting').length,
-      cancelled: requests.filter((r) => r.status === 'cancelled').length,
+      all: safeRequests.length,
+      reserved: safeRequests.filter((r) => r?.status === 'reserved').length,
+      waiting: safeRequests.filter((r) => r?.status === 'waiting').length,
+      cancelled: safeRequests.filter((r) => r?.status === 'cancelled').length,
     }),
-    [requests],
+    [safeRequests],
   );
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return requests.filter(
-      (r) => (filter === 'all' || r.status === filter) && (q === '' || r.id.toLowerCase().includes(q)),
+    return safeRequests.filter(
+      (r) =>
+        r &&
+        (filter === 'all' || r.status === filter) &&
+        (q === '' || String(r.id ?? '').toLowerCase().includes(q)),
     );
-  }, [requests, filter, query]);
+  }, [safeRequests, filter, query]);
 
   const tabs: { key: Filter; label: string }[] = [
     { key: 'all', label: 'Все' },
@@ -242,6 +248,7 @@ const RequestsTable = ({ requests, busy, onCancel }: RequestsTableProps) => {
               const waiting = r.status === 'waiting';
               const cancelled = r.status === 'cancelled';
               const isOpen = openId === r.id;
+              const deficit = Array.isArray(r.deficit) ? r.deficit : [];
               return (
                 <RowGroup key={r.id}>
                   <tr>
@@ -253,10 +260,10 @@ const RequestsTable = ({ requests, busy, onCancel }: RequestsTableProps) => {
                     </td>
                     <td className="center">{r.priority}</td>
                     <td>
-                      {waiting && r.deficit.length > 0 ? (
+                      {waiting && deficit.length > 0 ? (
                         <div className="deficit">
                           <span>Не хватает:</span>
-                          <span>{formatItems(r.deficit)}</span>
+                          <span>{formatItems(deficit)}</span>
                         </div>
                       ) : (
                         formatItems(r.items)
@@ -300,7 +307,7 @@ const RequestsTable = ({ requests, busy, onCancel }: RequestsTableProps) => {
                           <div>
                             <div className="details-label">Не хватает</div>
                             <div className="details-chips">
-                              {r.deficit.map((d) => (
+                              {deficit.map((d) => (
                                 <span key={d.code} className="chip-danger">
                                   {d.code} × {d.qty}
                                 </span>
@@ -319,7 +326,7 @@ const RequestsTable = ({ requests, busy, onCancel }: RequestsTableProps) => {
       </div>
 
       <div className="table-footer">
-        Показано {visible.length} из {requests.length} {plural(requests.length, 'заявки', 'заявок', 'заявок')}
+        Показано {visible.length} из {safeRequests.length} {plural(safeRequests.length, 'заявки', 'заявок', 'заявок')}
       </div>
     </section>
   );
@@ -331,7 +338,8 @@ const RowGroup = ({ children }: { children: ReactNode }) => {
 };
 
 const StockPanel = ({ stock }: { stock: StockItem[] }) => {
-  const maxTotal = Math.max(1, ...stock.map((s) => s.total ?? s.free));
+  const safeStock = Array.isArray(stock) ? stock : [];
+  const maxTotal = Math.max(1, ...safeStock.map((s) => s.total ?? s.free));
   return (
     <section className="card panel">
       <div className="stock-head">
@@ -343,7 +351,7 @@ const StockPanel = ({ stock }: { stock: StockItem[] }) => {
         <span>Остаток</span>
       </div>
       <ul className="stock-list">
-        {stock.map((s) => {
+        {safeStock.map((s) => {
           const total = s.total ?? maxTotal;
           const pct = s.free > 0 ? Math.max(8, Math.min(100, (s.free / total) * 100)) : 0;
           return (
@@ -413,7 +421,7 @@ const App = () => {
     api
       .getState()
       .then((s) => {
-        if (s.requests?.length) apply(s);
+        if (Array.isArray(s?.requests) && s.requests.length) apply(s);
       })
       .catch(() => undefined);
   }, [apply]);
@@ -443,8 +451,10 @@ const App = () => {
     void run(async () => {
       const prev = data;
       const next = await api.cancelReservation(id);
-      const wasWaiting = new Set(prev?.requests.filter((r) => r.status === 'waiting').map((r) => r.id));
-      const gained = next.requests.filter((r) => r.status === 'reserved' && wasWaiting.has(r.id)).map((r) => r.id);
+      const prevReqs = Array.isArray(prev?.requests) ? prev.requests : [];
+      const wasWaiting = new Set(prevReqs.filter((r) => r.status === 'waiting').map((r) => r.id));
+      const nextReqs = Array.isArray(next?.requests) ? next.requests : [];
+      const gained = nextReqs.filter((r) => r.status === 'reserved' && wasWaiting.has(r.id)).map((r) => r.id);
       const text =
         gained.length > 0
           ? `Резерв ${id} отменён. Новый резерв: ${gained.join(', ')}.`
@@ -460,12 +470,12 @@ const App = () => {
       downloadBlob(await api.exportResult(), 'result.json');
     });
 
-  const requests = data?.requests ?? [];
-  const stock = data?.stock ?? [];
-  const reserved = requests.filter((r) => r.status === 'reserved').length;
-  const waiting = requests.filter((r) => r.status === 'waiting').length;
-  const freePositions = stock.filter((s) => s.free > 0).length;
-  const cancelled = requests.filter((r) => r.status === 'cancelled').length;
+  const requests = Array.isArray(data?.requests) ? data.requests : [];
+  const stock = Array.isArray(data?.stock) ? data.stock : [];
+  const reserved = requests.filter((r) => r?.status === 'reserved').length;
+  const waiting = requests.filter((r) => r?.status === 'waiting').length;
+  const freePositions = stock.filter((s) => Number(s?.free ?? 0) > 0).length;
+  const cancelled = requests.filter((r) => r?.status === 'cancelled').length;
   if (!user) return <Login onLogin={login} />;
   return (
     <div className="page">
@@ -502,7 +512,7 @@ const App = () => {
         <SummaryCard tone="blue" icon={<ClipboardList size={30} />} label="Всего заявок" value={requests.length} />
         <SummaryCard tone="green" icon={<CircleCheck size={30} />} label="Обеспечено" value={reserved} />
         <SummaryCard tone="orange" icon={<Clock size={30} />} label="Ожидают" value={waiting} />
-        <SummaryCard tone="violet" icon={<X size={30} />} label="Отменено" value={cancelled} />
+        <SummaryCard tone="violet" icon={<X size={16} />} label="Отменено" value={cancelled} />
         <SummaryCard
           tone="violet"
           icon={<Layers size={30} />}
