@@ -1,24 +1,32 @@
-export type RequestStatus = 'reserved' | 'waiting' | 'cancelled';
+export interface AuthUser {
+  id: number;
+  username: string;
+  display_name: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: AuthUser;
+}
 
 export interface MaterialQty {
   code: string;
   qty: number;
 }
 
+export type RequestStatus = 'reserved' | 'waiting' | 'cancelled';
+
 export interface MountRequest {
   id: string;
   priority: number;
   status: RequestStatus;
-  /** Все позиции заявки */
   items: MaterialQty[];
-  /** Чего не хватает (пусто у обеспеченных заявок) */
   deficit: MaterialQty[];
 }
 
 export interface StockItem {
   code: string;
   free: number;
-  /** Необязательно: нужно только для полоски прогресса */
   total?: number;
 }
 

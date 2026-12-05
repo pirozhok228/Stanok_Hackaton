@@ -23,7 +23,7 @@ import './App.css';
 import Login from './Login';
 import './DashboardUpgrade.css';
 import * as api from './api';
-import type { AppState, MaterialQty, MountRequest, StockItem } from './types';
+import type { AppState, AuthUser, MaterialQty, MountRequest, StockItem } from './types';
 
 type Filter = 'all' | 'reserved' | 'waiting' | 'cancelled';
 
@@ -275,7 +275,9 @@ const RequestsTable = ({ requests, busy, onCancel }: RequestsTableProps) => {
                           <Clock size={16} /> Ожидает
                         </span>
                       ) : cancelled ? (
-                        <span className="badge badge-cancelled"><X size={16} /> Отменена</span>
+                        <span className="badge badge-cancelled">
+                          <X size={16} /> Отменена
+                        </span>
                       ) : (
                         <span className="badge badge-reserved">
                           <CircleCheck size={16} /> Обеспечена
@@ -284,13 +286,20 @@ const RequestsTable = ({ requests, busy, onCancel }: RequestsTableProps) => {
                     </td>
                     <td className="action">
                       {waiting ? (
-                        <button className="btn btn-small btn-outline-dark" onClick={() => setOpenId(isOpen ? null : r.id)}>
+                        <button
+                          className="btn btn-small btn-outline-dark"
+                          onClick={() => setOpenId(isOpen ? null : r.id)}
+                        >
                           {isOpen ? 'Скрыть' : 'Подробнее'}
                         </button>
                       ) : cancelled ? (
                         <span className="cancelled-action">—</span>
                       ) : (
-                        <button className="btn btn-small btn-outline-danger" disabled={busy} onClick={() => onCancel(r.id)}>
+                        <button
+                          className="btn btn-small btn-outline-danger"
+                          disabled={busy}
+                          onClick={() => onCancel(r.id)}
+                        >
                           Отменить резерв
                         </button>
                       )}
@@ -326,7 +335,8 @@ const RequestsTable = ({ requests, busy, onCancel }: RequestsTableProps) => {
       </div>
 
       <div className="table-footer">
-        Показано {visible.length} из {safeRequests.length} {plural(safeRequests.length, 'заявки', 'заявок', 'заявок')}
+        Показано {visible.length} из {safeRequests.length}{' '}
+        {plural(safeRequests.length, 'заявки', 'заявок', 'заявок')}
       </div>
     </section>
   );
@@ -392,16 +402,37 @@ const RedistributionCard = ({ info }: { info: Redistribution | null }) => {
 /* ---------- приложение ---------- */
 
 const App = () => {
-  const [user, setUser] = useState<string | null>(() => sessionStorage.getItem('reserve-demo-user'));
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
   const [pendingCancel, setPendingCancel] = useState<string | null>(null);
-  const login = (name: string) => { sessionStorage.setItem('reserve-demo-user', name); setUser(name); };
-  const logout = () => { sessionStorage.removeItem('reserve-demo-user'); setUser(null); setPendingCancel(null); };
   const [data, setData] = useState<AppState | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [redistribution, setRedistribution] = useState<Redistribution | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+
+  useEffect(() => {
+    api
+      .getCurrentUser()
+      .then((u) => setUser(u))
+      .catch(() => setUser(null))
+      .finally(() => setAuthChecking(false));
+  }, []);
+
+  const handleAuth = (nextUser: AuthUser) => {
+    setUser(nextUser);
+    setError(null);
+  };
+
+  const logout = () => {
+    void api.logoutUser().finally(() => {
+      setUser(null);
+      setPendingCancel(null);
+      setData(null);
+      setFileName(null);
+    });
+  };
 
   const apply = useCallback((next: AppState, text?: string) => {
     const now = new Date();
@@ -416,15 +447,16 @@ const App = () => {
     }
   }, []);
 
-  // Если на сервере уже есть набор, показываем его сразу. Ошибки на старте не показываем.
+  // Если на сервере уже есть набор, показываем его сразу после проверки входа.
   useEffect(() => {
+    if (!user) return;
     api
       .getState()
       .then((s) => {
         if (Array.isArray(s?.requests) && s.requests.length) apply(s);
       })
       .catch(() => undefined);
-  }, [apply]);
+  }, [user, apply]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -476,7 +508,10 @@ const App = () => {
   const waiting = requests.filter((r) => r?.status === 'waiting').length;
   const freePositions = stock.filter((s) => Number(s?.free ?? 0) > 0).length;
   const cancelled = requests.filter((r) => r?.status === 'cancelled').length;
-  if (!user) return <Login onLogin={login} />;
+
+  if (authChecking) return null;
+  if (!user) return <Login onAuth={handleAuth} />;
+
   return (
     <div className="page">
       <header className="header">
@@ -494,7 +529,17 @@ const App = () => {
             <span className="status-dot" />
             {updatedAt ? `Обновлено в ${updatedAt.toLocaleTimeString('ru-RU')}` : 'Ожидает данные'}
           </div>
-          <div className="operator"><div className="avatar" aria-hidden="true">Д</div><div><strong>{user}</strong><button className="logout" onClick={logout} disabled={busy}>Выйти</button></div></div>
+          <div className="operator">
+            <div className="avatar" aria-hidden="true">
+              {(user.display_name || user.username).slice(0, 1).toUpperCase()}
+            </div>
+            <div>
+              <strong>{user.display_name}</strong>
+              <button className="logout" onClick={logout} disabled={busy}>
+                Выйти
+              </button>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -550,7 +595,34 @@ const App = () => {
         </button>
       </div>
 
-      {pendingCancel && <div className="cancel-overlay" onClick={() => setPendingCancel(null)} onKeyDown={e => { if (e.key === 'Escape') setPendingCancel(null); }}><section className="cancel-dialog" role="dialog" aria-modal="true" aria-labelledby="cancel-title" onClick={e => e.stopPropagation()}><h2 id="cancel-title">Отменить резерв {pendingCancel}?</h2><p>Материалы вернутся на склад и будут перераспределены среди ожидающих заявок.</p><div className="cancel-buttons"><button autoFocus className="btn btn-outline" onClick={() => setPendingCancel(null)}>Назад</button><button className="btn btn-primary" onClick={() => handleCancel(pendingCancel)} disabled={busy}>Отменить резерв</button></div></section></div>}
+      {pendingCancel && (
+        <div
+          className="cancel-overlay"
+          onClick={() => setPendingCancel(null)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setPendingCancel(null);
+          }}
+        >
+          <section
+            className="cancel-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cancel-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="cancel-title">Отменить резерв {pendingCancel}?</h2>
+            <p>Материалы вернутся на склад и будут перераспределены среди ожидающих заявок.</p>
+            <div className="cancel-buttons">
+              <button autoFocus className="btn btn-outline" onClick={() => setPendingCancel(null)}>
+                Назад
+              </button>
+              <button className="btn btn-primary" onClick={() => handleCancel(pendingCancel)} disabled={busy}>
+                Отменить резерв
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       <footer className="footer">Резерв создаётся только на всю заявку · Приоритет 1 → 2 → 3</footer>
     </div>
   );

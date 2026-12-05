@@ -1,4 +1,4 @@
-"""HTTP-слой (Flask). Сеанс хранится в памяти процесса."""
+"""HTTP-слой (Flask). Сеанс заявок хранится в памяти процесса, пользователи и токены — в SQLite."""
 from __future__ import annotations
 
 import json
@@ -8,6 +8,7 @@ from pathlib import Path
 from flask import Flask, Response, jsonify, request, send_from_directory
 
 from .allocator import DatasetError, Session, StateError, parse_dataset
+from .auth import AuthError, AuthStore
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -17,16 +18,24 @@ app.json.ensure_ascii = False
 
 _lock = threading.Lock()
 _session: Session | None = None
+_auth = AuthStore()
 
 
 def _err(code: str, message: str, status: int):
     return jsonify({"error": {"code": code, "message": message}}), status
 
 
+def _extract_token() -> str | None:
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    return request.headers.get("X-Auth-Token")
+
+
 @app.after_request
 def _cors(resp):
     resp.headers["Access-Control-Allow-Origin"] = "*"
-    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Auth-Token"
     resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
     return resp
 
@@ -34,6 +43,49 @@ def _cors(resp):
 @app.errorhandler(413)
 def _too_big(_):
     return _err("file_too_large", "Файл слишком большой", 413)
+
+
+# Auth API
+
+@app.post("/api/auth/register")
+def auth_register():
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = _auth.register(
+            username=str(payload.get("username", "")),
+            password=str(payload.get("password", "")),
+            display_name=payload.get("display_name"),
+        )
+        return jsonify(result), 201
+    except AuthError as e:
+        return _err(e.code, e.message, e.status)
+
+
+@app.post("/api/auth/login")
+def auth_login():
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = _auth.login(
+            username=str(payload.get("username", "")),
+            password=str(payload.get("password", "")),
+        )
+        return jsonify(result)
+    except AuthError as e:
+        return _err(e.code, e.message, e.status)
+
+
+@app.get("/api/auth/me")
+def auth_me():
+    user = _auth.get_user_by_token(_extract_token())
+    if user is None:
+        return _err("unauthorized", "Требуется вход в систему.", 401)
+    return jsonify({"user": user})
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    _auth.logout(_extract_token())
+    return jsonify({"ok": True})
 
 
 # API
