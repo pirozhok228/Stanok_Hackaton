@@ -102,7 +102,7 @@ interface UploadZoneProps {
   onFile: (file: File) => void;
 }
 
-const UploadZone = ({ fileName, busy, onFile }: UploadZoneProps) => {
+const UploadZone = ({ busy, onFile }: UploadZoneProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -143,15 +143,7 @@ const UploadZone = ({ fileName, busy, onFile }: UploadZoneProps) => {
         <Paperclip size={18} />
         Выбрать файл
       </button>
-      {fileName && (
-        <div className="upload-done">
-          <CircleCheck size={28} />
-          <div>
-            <div className="upload-done-label">Файл загружен:</div>
-            <div className="upload-done-name">{fileName}</div>
-          </div>
-        </div>
-      )}
+      
     </div>
   );
 };
@@ -495,7 +487,7 @@ const App = () => {
     });
   };
 
-  const handleRefresh = () => run(async () => apply(await api.getState()));
+
 
   const handleDownload = () =>
     run(async () => {
@@ -530,9 +522,6 @@ const App = () => {
             {updatedAt ? `Обновлено в ${updatedAt.toLocaleTimeString('ru-RU')}` : 'Ожидает данные'}
           </div>
           <div className="operator">
-            <div className="avatar" aria-hidden="true">
-              {(user.display_name || user.username).slice(0, 1).toUpperCase()}
-            </div>
             <div>
               <strong>{user.display_name}</strong>
               <button className="logout" onClick={logout} disabled={busy}>
@@ -588,10 +577,6 @@ const App = () => {
         <button className="btn btn-primary" onClick={handleDownload} disabled={!data || busy}>
           <Download size={20} />
           Скачать результат JSON
-        </button>
-        <button className="btn btn-outline" onClick={handleRefresh} disabled={busy}>
-          <RefreshCw size={18} className={busy ? 'spin' : ''} />
-          Обновить данные
         </button>
       </div>
 
