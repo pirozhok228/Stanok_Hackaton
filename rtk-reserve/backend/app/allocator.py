@@ -1,37 +1,32 @@
-"""Ядро: проверка входного файла и распределение материалов.
 
-Правила (выведены из задания и подтверждены двумя эталонами):
-  * заявки обрабатываются по (priority, номер заявки) по возрастанию;
-  * резерв создаётся только на заявку целиком (частичного резерва нет);
-  * заявка, которой не хватает материалов, получает статус waiting и
-    словарь shortages: {код: сколько не хватает на момент её обработки};
-    такая заявка НЕ блокирует следующие: заявки с меньшим приоритетом
-    могут получить резерв из того, что осталось;
-  * отмена резерва возвращает материалы на склад, после чего заново
-    обрабатываются только ожидающие заявки; чужие резервы не трогаются.
-"""
+"""Ядро: проверка входного файла и распределение материалов."""
+
 from __future__ import annotations
 
 import json
 import re
 from dataclasses import dataclass, field
 
+
 MAX_REQUESTS = 500
 MAX_MATERIALS = 100
 MAX_ITEMS_PER_REQUEST = 20
+
 PRIORITIES = (1, 2, 3)
 
 RESERVED = "reserved"
 WAITING = "waiting"
 CANCELLED = "cancelled"
 
+STATUSES = (RESERVED, WAITING, CANCELLED)
+
 
 class DatasetError(ValueError):
-    """Входной файл не прошёл проверку. Текст — причина для диспетчера."""
+    """Ошибка проверки входного JSON-файла."""
 
 
 class StateError(Exception):
-    """Недопустимое действие над текущим набором (код + сообщение)."""
+    """Ошибка операции над текущим состоянием."""
 
     def __init__(self, code: str, message: str):
         super().__init__(message)
@@ -39,91 +34,159 @@ class StateError(Exception):
         self.message = message
 
 
-# разбор и проверка файла 
-
-def _is_int(v) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool)
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def parse_dataset(raw: bytes):
-    """Байты файла -> (stock, requests). При любой проблеме DatasetError."""
+    """Преобразование JSON-файла в склад и список заявок."""
+
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise DatasetError("Файл должен быть в кодировке UTF-8")
+
     try:
         data = json.loads(text)
-    except json.JSONDecodeError as e:
+    except json.JSONDecodeError as error:
         raise DatasetError(
-            f"Некорректный JSON: {e.msg} (строка {e.lineno}, столбец {e.colno})"
+            f"Некорректный JSON: {error.msg} "
+            f"(строка {error.lineno}, столбец {error.colno})"
         )
 
     if not isinstance(data, dict):
-        raise DatasetError("Корень файла должен быть объектом с полями stock и requests")
+        raise DatasetError("Корень файла должен быть объектом")
+
     for key in ("stock", "requests"):
         if key not in data:
             raise DatasetError(f"Нет обязательного поля «{key}»")
 
-    # stock
+    # Проверка склада
+
     stock = data["stock"]
+
     if not isinstance(stock, dict):
-        raise DatasetError("Поле stock должно быть объектом {код материала: количество}")
+        raise DatasetError("Поле stock должно быть объектом")
+
     if len(stock) > MAX_MATERIALS:
-        raise DatasetError(f"Материалов в stock больше {MAX_MATERIALS}")
-    for code, qty in stock.items():
-        if not code.strip():
-            raise DatasetError("Код материала в stock не может быть пустым")
-        if not _is_int(qty):
-            raise DatasetError(f"Остаток «{code}» должен быть целым числом")
-        if qty < 0:
-            raise DatasetError(f"Остаток «{code}» отрицательный: {qty}")
+        raise DatasetError("Слишком много материалов")
 
-    # requests
-    reqs = data["requests"]
-    if not isinstance(reqs, list):
-        raise DatasetError("Поле requests должно быть списком")
-    if len(reqs) > MAX_REQUESTS:
-        raise DatasetError(f"Заявок больше {MAX_REQUESTS}")
+    for code, quantity in stock.items():
+        if not isinstance(code, str) or not code.strip():
+            raise DatasetError("Некорректный код материала")
 
-    seen, parsed = set(), []
-    for i, r in enumerate(reqs, 1):
-        where = f"Заявка №{i} в списке"
-        if not isinstance(r, dict):
-            raise DatasetError(f"{where}: ожидается объект")
-        for key in ("id", "priority", "items"):
-            if key not in r:
-                raise DatasetError(f"{where}: нет поля «{key}»")
-        rid = r["id"]
-        if not isinstance(rid, str) or not rid.strip():
-            raise DatasetError(f"{where}: id должен быть непустой строкой")
-        where = f"Заявка {rid}"
-        if rid in seen:
-            raise DatasetError(f"{where}: id повторяется")
-        seen.add(rid)
-        if not _is_int(r["priority"]) or r["priority"] not in PRIORITIES:
+        if not _is_int(quantity) or quantity < 0:
             raise DatasetError(
-                f"{where}: priority должен быть целым из {list(PRIORITIES)}"
+                f"Некорректный остаток материала {code}"
             )
-        items = r["items"]
+
+    # Проверка заявок
+
+    requests_data = data["requests"]
+
+    if not isinstance(requests_data, list):
+        raise DatasetError("Поле requests должно быть списком")
+
+    if len(requests_data) > MAX_REQUESTS:
+        raise DatasetError("Слишком много заявок")
+
+    parsed = []
+    seen = set()
+    reserved_totals = {}
+
+    for index, request_data in enumerate(requests_data, 1):
+
+        where = f"Заявка №{index}"
+
+        if not isinstance(request_data, dict):
+            raise DatasetError(f"{where}: ожидается объект")
+
+        for key in ("id", "priority", "items"):
+            if key not in request_data:
+                raise DatasetError(f"{where}: отсутствует поле {key}")
+
+        rid = request_data["id"]
+
+        if not isinstance(rid, str) or not rid.strip():
+            raise DatasetError(f"{where}: некорректный ID")
+
+        if rid in seen:
+            raise DatasetError(f"Заявка {rid}: повторяющийся ID")
+
+        seen.add(rid)
+
+        priority = request_data["priority"]
+
+        if not _is_int(priority) or priority not in PRIORITIES:
+            raise DatasetError(
+                f"Заявка {rid}: некорректный приоритет"
+            )
+
+        items = request_data["items"]
+
         if not isinstance(items, dict) or not items:
-            raise DatasetError(f"{where}: items должен быть непустым объектом")
+            raise DatasetError(
+                f"Заявка {rid}: items должен быть непустым объектом"
+            )
+
         if len(items) > MAX_ITEMS_PER_REQUEST:
-            raise DatasetError(f"{where}: позиций больше {MAX_ITEMS_PER_REQUEST}")
-        for code, qty in items.items():
-            if not _is_int(qty) or qty <= 0:
+            raise DatasetError(
+                f"Заявка {rid}: слишком много позиций"
+            )
+
+        for code, quantity in items.items():
+
+            if not isinstance(code, str) or not code.strip():
                 raise DatasetError(
-                    f"{where}: количество «{code}» должно быть целым числом больше 0"
+                    f"Заявка {rid}: некорректный код материала"
                 )
-        parsed.append({"id": rid, "priority": r["priority"], "items": dict(items)})
+
+            if not _is_int(quantity) or quantity <= 0:
+                raise DatasetError(
+                    f"Заявка {rid}: количество должно быть "
+                    "положительным целым числом"
+                )
+
+        # Поддержка файлов с сохранённым состоянием
+
+        status = request_data.get("status", WAITING)
+
+        if status not in STATUSES:
+            raise DatasetError(
+                f"Заявка {rid}: неизвестный статус {status}"
+            )
+
+        if status == RESERVED:
+            for code, quantity in items.items():
+                reserved_totals[code] = (
+                    reserved_totals.get(code, 0) + quantity
+                )
+
+        parsed.append({
+            "id": rid,
+            "priority": priority,
+            "items": dict(items),
+            "status": status
+        })
+
+    # Проверка сохранённых резервов
+
+    for code, quantity in reserved_totals.items():
+        if quantity > stock.get(code, 0):
+            raise DatasetError(
+                f"Сохранённые резервы превышают остаток материала {code}"
+            )
 
     return dict(stock), parsed
 
 
-# состояние сеанса
+def natural_key(value: str):
+    """Естественная сортировка: R2 перед R10."""
 
-def natural_key(s: str):
-    """R2 < R10: числовые части сравниваются как числа."""
-    return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", s)]
+    return [
+        int(part) if part.isdigit() else part
+        for part in re.split(r"(\d+)", value)
+    ]
 
 
 @dataclass
@@ -136,80 +199,154 @@ class Req:
 
 
 class Session:
+
     def __init__(self, stock: dict, requests: list[dict]):
+
         self.stock = dict(stock)
-        self.requests = {r["id"]: Req(**r) for r in requests}
+
+        self.requests = {
+            request_data["id"]: Req(
+                id=request_data["id"],
+                priority=request_data["priority"],
+                items=request_data["items"],
+                status=request_data.get("status", WAITING)
+            )
+            for request_data in requests
+        }
+
         self._allocate()
 
     def free_stock(self) -> dict:
+        """Расчёт свободных складских остатков."""
+
         free = dict(self.stock)
-        for r in self.requests.values():
-            if r.status == RESERVED:
-                for code, qty in r.items.items():
-                    free[code] -= qty
+
+        for request_data in self.requests.values():
+
+            if request_data.status == RESERVED:
+
+                for code, quantity in request_data.items.items():
+                    free[code] = free.get(code, 0) - quantity
+
         return free
 
     def _allocate(self) -> None:
+        """Распределение материалов между ожидающими заявками."""
+
         free = self.free_stock()
+
         queue = sorted(
-            (r for r in self.requests.values() if r.status == WAITING),
-            key=lambda r: (r.priority, natural_key(r.id)),
+            (
+                request_data
+                for request_data in self.requests.values()
+                if request_data.status == WAITING
+            ),
+            key=lambda request_data: (
+                request_data.priority,
+                natural_key(request_data.id)
+            )
         )
-        for r in queue:
-            lack = {
-                code: qty - free.get(code, 0)
-                for code, qty in r.items.items()
-                if qty > free.get(code, 0)
+
+        for request_data in queue:
+
+            shortages = {
+                code: quantity - free.get(code, 0)
+                for code, quantity in request_data.items.items()
+                if quantity > free.get(code, 0)
             }
-            if lack:
-                r.shortages = lack
+
+            if shortages:
+                request_data.shortages = shortages
+
             else:
-                r.status, r.shortages = RESERVED, {}
-                for code, qty in r.items.items():
-                    free[code] -= qty
+                request_data.status = RESERVED
+                request_data.shortages = {}
+
+                for code, quantity in request_data.items.items():
+                    free[code] -= quantity
 
     def cancel(self, rid: str) -> None:
-        r = self.requests.get(rid)
-        if r is None:
-            raise StateError("not_found", f"Заявка {rid} не найдена")
-        if r.status != RESERVED:
+        """Отмена резерва с повторным распределением."""
+
+        request_data = self.requests.get(rid)
+
+        if request_data is None:
             raise StateError(
-                "not_reserved", f"У заявки {rid} нет действующего резерва — отменять нечего"
+                "not_found",
+                f"Заявка {rid} не найдена"
             )
-        r.status, r.shortages = CANCELLED, {}
+
+        if request_data.status != RESERVED:
+            raise StateError(
+                "not_reserved",
+                f"У заявки {rid} нет действующего резерва"
+            )
+
+        request_data.status = CANCELLED
+        request_data.shortages = {}
+
         self._allocate()
 
     def _sorted(self):
-        return sorted(self.requests.values(), key=lambda r: natural_key(r.id))
+        return sorted(
+            self.requests.values(),
+            key=lambda request_data: natural_key(request_data.id)
+        )
 
     def export(self) -> dict:
-        """Ровно тот формат, что в эталонах жюри."""
+        """Экспорт полного состояния для повторной загрузки."""
+
         return {
+            "stock": self.stock,
             "requests": [
-                {"id": r.id, "status": r.status, "shortages": r.shortages}
-                for r in self._sorted()
-            ],
-            "free_stock": self.free_stock(),
+                {
+                    "id": request_data.id,
+                    "priority": request_data.priority,
+                    "items": request_data.items,
+                    "status": request_data.status,
+                    "shortages": request_data.shortages
+                }
+                for request_data in self._sorted()
+            ]
         }
 
-    def snapshot(self, status: str | None = None, material: str | None = None) -> dict:
+    def snapshot(
+        self,
+        status: str | None = None,
+        material: str | None = None
+    ) -> dict:
+
         rows = []
-        for r in self._sorted():
-            if status and r.status != status:
+
+        for request_data in self._sorted():
+
+            if status and request_data.status != status:
                 continue
-            if material and material not in r.items:
+
+            if material and material not in request_data.items:
                 continue
-            rows.append(
-                {"id": r.id, "priority": r.priority, "items": r.items,
-                 "status": r.status, "shortages": r.shortages}
-            )
-        counts = {s: 0 for s in (RESERVED, WAITING, CANCELLED)}
-        for r in self.requests.values():
-            counts[r.status] += 1
+
+            rows.append({
+                "id": request_data.id,
+                "priority": request_data.priority,
+                "items": request_data.items,
+                "status": request_data.status,
+                "shortages": request_data.shortages
+            })
+
+        counts = {
+            RESERVED: 0,
+            WAITING: 0,
+            CANCELLED: 0
+        }
+
+        for request_data in self.requests.values():
+            counts[request_data.status] += 1
+
         return {
             "loaded": True,
             "stock": self.stock,
             "free_stock": self.free_stock(),
             "summary": counts,
-            "requests": rows,
+            "requests": rows
         }
