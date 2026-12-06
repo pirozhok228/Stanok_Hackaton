@@ -1,7 +1,11 @@
+:root {
+  scrollbar-gutter: stable;
+}
+
 .login-screen {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   background: #f6f7fb;
   text-align: left;
   color: #17213a;
@@ -9,6 +13,12 @@
 }
 
 .login-intro {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100vh;
+  height: 100dvh;
+  box-sizing: border-box;
   background: linear-gradient(145deg, #191333, #422487 65%, #7847d9);
   color: #ffffff;
   padding: clamp(28px, 6vw, 90px);
@@ -226,6 +236,8 @@
   }
 
   .login-intro {
+    position: static;
+    height: auto;
     padding: 30px;
     gap: 12px;
   }
