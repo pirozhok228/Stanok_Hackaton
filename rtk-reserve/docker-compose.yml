@@ -1,0 +1,9 @@
+services:
+  rtk-reserve:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: rtk-reserve
+    ports:
+      - "8000:8000"
+    restart: unless-stopped

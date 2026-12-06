@@ -1,0 +1,52 @@
+#root{width:100%;max-width:none;border:0;text-align:left;min-height:100vh;color-scheme:light}.page{width:100%;max-width:1560px}.header{padding:22px;background:#fff;border:1px solid #e4e7ee;border-radius:16px;align-items:center}.title{color:#19213a}.operator{display:flex;align-items:center;gap:10px;font-size:14px}.operator .avatar{background:#eee9fb;color:#6039c4;width:44px;height:44px}.logout{display:block;border:0;background:none;color:#6039c4;padding:3px 0;font-size:13px}.summary{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.summary-card{padding:18px 14px;gap:12px}.summary-icon{width:48px;height:48px}.summary-value{font-size:32px}.summary-label{font-size:14px}.summary-unit{display:block;margin-left:0;font-size:12px}.badge-cancelled{background:#edf0f5;color:#596579}.dot-cancelled{background:#8893a7}.cancelled-action{color:#8893a7}.table tbody tr:hover{background:#faf9ff}.tab.is-active{background:#6039c4;border-color:#6039c4}.cancel-overlay{position:fixed;inset:0;z-index:100;background:#141a3180;display:grid;place-items:center;padding:20px}.cancel-dialog{width:min(100%,500px);background:white;padding:28px;border-radius:18px;box-shadow:0 20px 70px #0003}.cancel-dialog h2{font-size:24px;font-weight:750;color:#17213a}.cancel-dialog p{color:#5b6475;line-height:1.6}.cancel-buttons{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:24px}.search{max-width:100%;min-width:0}.search input{min-width:0;width:100%}.select{cursor:default}@media(max-width:1100px){.layout{grid-template-columns:1fr}}@media(max-width:600px){.page{padding:12px}.header{padding:16px}.summary{grid-template-columns:repeat(2,minmax(0,1fr))}.summary-card{flex-direction:column;align-items:flex-start}.header-right{gap:10px}.panel{padding:14px}}
+/* Исправление контрастности и единого стиля */
+
+:root {
+  color-scheme: light;
+  --text-h: #0f172a;
+}
+
+.page h1,
+.page h2,
+.page h3 {
+  color: #0f172a;
+}
+
+.page .btn-primary {
+  background: #6039c4;
+  color: #ffffff;
+}
+
+.page .btn-primary:hover:not(:disabled) {
+  background: #4c2ba5;
+}
+
+.page .btn-primary:disabled {
+  background: #e4def5;
+  color: #776b95;
+  opacity: 1;
+}
+
+.file-pill svg:last-child:not(:first-child) {
+  display: none;
+}
+
+.page .summary-unit {
+  display: none;
+}
+
+.page .header {
+  padding: 20px 24px;
+}
+
+.page .empty {
+  padding: 32px 24px;
+}
+
+.page .summary-card {
+  min-height: 120px;
+}
+
+.page .stock-code {
+  overflow-wrap: anywhere;
+}
